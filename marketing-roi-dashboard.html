@@ -667,6 +667,22 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <input type="file" id="contentFile" accept=".xlsx">
     </div>
 
+    <!-- ④ 基盤データ（全社受注・参考） -->
+    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px;background:#f8fafc">
+      <div style="font-size:13px;font-weight:700;color:var(--navy);margin-bottom:6px">④ 基盤データ（全社受注・参考値）</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px">データ基盤のCSVから、マーケ由来に限らない<b>全社の受注件数・受注額（UNは粗利も）</b>を月別に集計します。集計値だけを保存し、企業名などは保存しません。取込後に「エクスポート」した保存データを読み込めば、基盤フォルダを見られない人も同じ値を表示できます。<br>※①の実績値（MQL〜受注・受注金額）は変わりません。</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div>
+          <label style="font-size:11px;font-weight:700;color:var(--navy)">UN：un_progress_latest.csv</label>
+          <input type="file" id="allOrdersFile_UN" accept=".csv" style="margin-top:4px">
+        </div>
+        <div>
+          <label style="font-size:11px;font-weight:700;color:var(--navy)">IS：ProjectV1__c.csv</label>
+          <input type="file" id="allOrdersFile_IS" accept=".csv" style="margin-top:4px">
+        </div>
+      </div>
+    </div>
+
     <div id="autoImportLog" style="display:none;padding:10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;font-size:12px;color:#065f46;margin-bottom:10px"></div>
 
     <div class="modal-actions">
@@ -732,6 +748,10 @@ const ORGS = ['UN','SCH','MED','IS'];
 const ORG_LABEL = {UN:'企業ユニフォーム (UN)',SCH:'スクール (SCH)',MED:'メディカル (MED)',IS:'インサイトセールス (IS)'};
 // 4事業合計タブ（UN+SCH+MED+IS の合算ビュー）。本部(ALL)は独自KPIモジュールのため、事業合算はこのキーで表示する
 const TOTAL_ORG = 'TOTAL';
+// 全社受注（参考値・基盤データ④から取込）: 件数／売上（円）／粗利（円・UNのみ）。マーケ由来に限らない全社の受注
+const ALL_ORDER_FIELDS = ['all_jucyu','all_jucyu_amount','all_gross'];
+// 全社受注を持つ事業（UN=UN営業進捗表／IS=Salesforce案件）。MED・SCHは基盤に受注の入力が無いため対象外
+const ALL_ORDER_ORGS = ['UN','IS'];
 ORG_LABEL[TOTAL_ORG] = '4事業合計（UN+SCH+MED+IS）';
 // 4事業を合算して返す組織キー（ALL=本部の内部合算用 ／ TOTAL=4事業合計タブ）
 function isSumOrg(org){return org==='ALL'||org===TOTAL_ORG;}
@@ -818,6 +838,7 @@ function ensureYM(org,ym){
   if(d.jucyu_amount===undefined) d.jucyu_amount=0; // 受注金額（円・初回受注額）。旧データは0で補完（後方互換）
   if(d.shicchu===undefined) d.shicchu=0; // 失注。旧データは0で補完（後方互換）
   if(d.jitai===undefined) d.jitai=0;     // 辞退。旧データは0で補完（後方互換）
+  ALL_ORDER_FIELDS.forEach(f=>{if(d[f]===undefined) d[f]=0;}); // 全社受注（参考）。旧データは0で補完（後方互換）
   if(!d.mql_by_channel) d.mql_by_channel={};
   if(!d.cv_by_type) d.cv_by_type={};
   return d;
@@ -860,12 +881,14 @@ function saveData(){
 function getRawData(org,ym){
   const d=appData.actuals[org]?.[ym];
   if(!d) return {sessions:0,cv:0,sal:0,sql:0,teian:0,jucyu:0,jucyu_amount:0,shicchu:0,jitai:0,
+    all_jucyu:0,all_jucyu_amount:0,all_gross:0,
     cost_items:Array(8).fill(0),cost_content:0,content_count:0,
     mql_by_channel:{},cv_by_type:{}};
   const ci=(d.cost_items||[]);
   const cost8=Array(8).fill(0).map((_,i)=>ci[i]||0);
   return {
     sessions:d.sessions||0,cv:d.cv||0,sal:d.sal||0,sql:d.sql||0,teian:d.teian||0,jucyu:d.jucyu||0,jucyu_amount:d.jucyu_amount||0,shicchu:d.shicchu||0,jitai:d.jitai||0,
+    all_jucyu:d.all_jucyu||0,all_jucyu_amount:d.all_jucyu_amount||0,all_gross:d.all_gross||0,
     cost_items:cost8,cost_content:d.cost_content||0,content_count:d.content_count||0,
     mql_by_channel:d.mql_by_channel||{},cv_by_type:d.cv_by_type||{}
   };
@@ -879,11 +902,13 @@ function getTotalCost(d){return getMktgCost(d);}
 function getData(org,ym){
   if(isSumOrg(org)){
     const res={sessions:0,cv:0,sal:0,sql:0,teian:0,jucyu:0,jucyu_amount:0,shicchu:0,jitai:0,
+      all_jucyu:0,all_jucyu_amount:0,all_gross:0,
       cost_items:Array(8).fill(0),cost_content:0,content_count:0,
       mql_by_channel:{},cv_by_type:{}};
     ORGS.forEach(o=>{
       const d=getRawData(o,ym);
       res.sessions+=d.sessions;res.cv+=d.cv;res.sal+=d.sal;res.sql+=d.sql;res.teian+=(d.teian||0);res.jucyu+=d.jucyu;res.jucyu_amount+=(d.jucyu_amount||0);res.shicchu+=(d.shicchu||0);res.jitai+=(d.jitai||0);
+      ALL_ORDER_FIELDS.forEach(f=>res[f]+=(d[f]||0));
       res.cost_content+=d.cost_content;res.content_count+=d.content_count;
       d.cost_items.forEach((v,i)=>res.cost_items[i]+=(v||0));
       CHANNEL_KEYS.forEach(k=>res.mql_by_channel[k]=(res.mql_by_channel[k]||0)+(d.mql_by_channel[k]||0));
@@ -895,11 +920,13 @@ function getData(org,ym){
 }
 function getAgg(org,months){
   const res={sessions:0,cv:0,sal:0,sql:0,teian:0,jucyu:0,jucyu_amount:0,shicchu:0,jitai:0,
+    all_jucyu:0,all_jucyu_amount:0,all_gross:0,
     cost_items:Array(8).fill(0),cost_content:0,content_count:0,
     mql_by_channel:{},cv_by_type:{}};
   months.forEach(ym=>{
     const d=getData(org,ym);
     res.sessions+=d.sessions;res.cv+=d.cv;res.sal+=d.sal;res.sql+=d.sql;res.teian+=(d.teian||0);res.jucyu+=d.jucyu;res.jucyu_amount+=(d.jucyu_amount||0);res.shicchu+=(d.shicchu||0);res.jitai+=(d.jitai||0);
+      ALL_ORDER_FIELDS.forEach(f=>res[f]+=(d[f]||0));
     res.cost_content+=d.cost_content;res.content_count+=d.content_count;
     d.cost_items.forEach((v,i)=>res.cost_items[i]+=(v||0));
     CHANNEL_KEYS.forEach(k=>res.mql_by_channel[k]=(res.mql_by_channel[k]||0)+(d.mql_by_channel[k]||0));
@@ -1021,6 +1048,18 @@ function calcMktgCostRatio(d){const cost=getMktgCost(d);const amt=d.jucyu_amount
 function mktgRatioFmt(v){return v===null||v===undefined?'—':N(v,1)+'%';}
 // 決着勝率（％）＝受注÷(受注＋失注)。辞退は自社都合等の離脱のため分母に含めない
 function calcWinRateDecided(d){const w=d.jucyu||0,l=d.shicchu||0;if(!(w+l)) return null;return w/(w+l)*100;}
+// ── 全社受注（参考） ──
+// 表示対象か（UN・ISのタブのみ。4事業合計・本部・MED・SCHでは出さない）
+function hasAllOrders(org){return ALL_ORDER_ORGS.includes(org);}
+// マーケ由来比率（件数％）＝マーケ由来の受注件数÷全社受注件数×100
+function calcMktgShareCount(d){if(!d.all_jucyu) return null;return (d.jucyu||0)/d.all_jucyu*100;}
+// マーケ由来比率（金額％）＝マーケ由来の受注金額（初回受注額）÷全社受注額（売上見込）×100。分子と分母の定義が異なるため参考値
+// マーケ由来の受注金額が未入力（0）の期間は、0%と誤解されないよう算出不可（—）にする
+function calcMktgShareAmount(d){if(!d.all_jucyu_amount||!d.jucyu_amount) return null;return d.jucyu_amount/d.all_jucyu_amount*100;}
+// 全社受注の粗利率（％）＝粗利÷売上×100（UNのみ）
+function calcAllGrossRate(d){if(!d.all_jucyu_amount||!d.all_gross) return null;return d.all_gross/d.all_jucyu_amount*100;}
+// 取込元の表示（例:「UN営業進捗表 2026-10版／2026-12-24取込」）
+function allOrdersSrcText(org){const m=(appData.allOrdersMeta||{})[org];return m?`${m.source}／${m.importedAt}取込`:'未取込';}
 // Legacy compat
 function totalCost(d){return getTotalCost(d);}
 function getMonthKey(y,m){return y+'-'+m;}
@@ -1130,7 +1169,14 @@ function renderKPI(){
     card('revenue','📈','受注額マーケ費比率（マーケ費用÷受注額×100）',mktgRatioFmt(curMCR),`マーケ費用: ${Y(getMktgCost(cur))}（広告＋コンテンツ合算）／低いほど効率良`,curMCR,prevMCR,true)+
     card('cpa','💰','CPA（期間合計費÷MQL）',curCPA!==null?Y(Math.round(curCPA)):'—',`総費用: ${Y(curCost)}`,curCPA,prevCPA,true)+
     card('cpa','🎯','SQL CPA（期間合計費÷SQL）',curCPASQL!==null?Y(Math.round(curCPASQL)):'—',`SQL: ${N(cur.sql)}`,curCPASQL,prevCPASQL,true)+
-    card('cost','💸','マーケ費用計',Y(getMktgCost(cur)),`コンテンツ①〜④: ${Y(getContentCost(cur))} / 広告他⑤〜⑧: ${Y(getOtherCost(cur))}`,getMktgCost(cur),getMktgCost(prev),true);
+    card('cost','💸','マーケ費用計',Y(getMktgCost(cur)),`コンテンツ①〜④: ${Y(getContentCost(cur))} / 広告他⑤〜⑧: ${Y(getOtherCost(cur))}`,getMktgCost(cur),getMktgCost(prev),true)+
+    (hasAllOrders(currentOrg)?(()=>{
+      const sc=calcMktgShareCount(cur),sa=calcMktgShareAmount(cur),gr=calcAllGrossRate(cur);
+      const pctTxt=v=>v===null?'—':N(v,1)+'%';
+      const gross=currentOrg==='UN'?`<br>粗利: ${cur.all_gross?YM(cur.all_gross):'—'} / 粗利率: ${pctTxt(gr)}`:'';
+      return card('revenue','🏢','全社受注（参考・マーケ由来以外も含む）',cur.all_jucyu?`${N(cur.all_jucyu)}件 / ${YM(cur.all_jucyu_amount)}`:'—',
+        `マーケ由来比率: 件数 ${pctTxt(sc)} / 金額 ${pctTxt(sa)}${gross}<br>${allOrdersSrcText(currentOrg)}`,cur.all_jucyu_amount||0,prev.all_jucyu_amount||0);
+    })():'');
 }
 
 // ─────────────────────────────────────────
@@ -1651,6 +1697,7 @@ function doImportJson(){
         if(d.actuals[o]) Object.assign(appData.actuals[o]||={},d.actuals[o]);
         if(d.targets[o]) Object.assign(appData.targets[o]||={},d.targets[o]);
       });
+      if(d.allOrdersMeta) appData.allOrdersMeta=Object.assign(appData.allOrdersMeta||{},d.allOrdersMeta);
     }
     saveData(); closeModal('importModal'); renderAll();
     toast('✅ インポート完了');
@@ -2182,6 +2229,60 @@ function parseContentWb(wb){
   return result;
 }
 
+// ── 基盤データ（全社受注・参考値）パーサー ──
+// CSV（UTF-8）を行配列にする。値は文字列のまま読む（「2026-10」やIDが日付・数値に化けないように）
+function parseCsvRows(buf){
+  const text=new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/,'');
+  const wb=XLSX.read(text,{type:'string',raw:true});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',raw:true});
+}
+function csvColIndex(hdr,names,fileLabel){
+  const idx={};
+  names.forEach(n=>{idx[n]=hdr.indexOf(n);if(idx[n]<0) throw new Error(`${fileLabel} に列「${n}」がありません。ファイルを確認してください`);});
+  return idx;
+}
+function addAllOrder(monthly,ym,amount,gross){
+  if(!monthly[ym]) monthly[ym]={count:0,amount:0,gross:0};
+  monthly[ym].count++;monthly[ym].amount+=amount;monthly[ym].gross+=gross;
+}
+// UN営業進捗表（Gold: un_progress_latest.csv）。
+// 「重複として除外」を除き、段階=受注、受注年月の確度が「月まで確定」「初登場で受注」の案件を受注年月で集計。
+// それ以外の確度（開始時点で受注済み等）は受注月が分からないため月別には入れない。金額は百万円→円
+function parseUnProgressCsv(rows){
+  const hdr=(rows[0]||[]).map(h=>String(h).trim());
+  const c=csvColIndex(hdr,['対象月','段階','重複として除外','受注年月','受注年月の確度','売上高（百万円）','粗利益（百万円）'],'un_progress_latest.csv');
+  const OK=['月まで確定','初登場で受注'];
+  const yen=v=>{const n=parseFloat(v);return isFinite(n)?Math.round(n*1000000):0;};
+  const monthly={};let snap='',unknown=0;
+  rows.slice(1).forEach(r=>{
+    if(!r||!r.length) return;
+    if(!snap&&r[c['対象月']]) snap=String(r[c['対象月']]).trim();
+    if(String(r[c['重複として除外']]).trim().toLowerCase()==='true') return;
+    if(String(r[c['段階']]).trim()!=='受注') return;
+    const ym=String(r[c['受注年月']]).trim();
+    if(!OK.includes(String(r[c['受注年月の確度']]).trim())||!/^\d{4}-\d{2}$/.test(ym)){unknown++;return;}
+    addAllOrder(monthly,ym,yen(r[c['売上高（百万円）']]),yen(r[c['粗利益（百万円）']]));
+  });
+  return {monthly,source:`UN営業進捗表 ${snap||'?'}版`,skipped:unknown?`受注月が分からない受注${unknown}件は月別に含めていません`:''};
+}
+// Salesforce案件（Silver: ProjectV1__c.csv）。レコードタイプ「05.IS」、ステージ=受注を受注予定日の月で集計。
+// 「05.IS(試験運用中)」など他のレコードタイプは対象外。受注予定日が空の受注は月別に入れない
+function parseSfProjectCsv(rows){
+  const hdr=(rows[0]||[]).map(h=>String(h).trim());
+  const c=csvColIndex(hdr,['RecordType_Name','Phase__c','CloseDate__c','Amount__c'],'ProjectV1__c.csv');
+  const monthly={};let noDate=0,latest='';
+  rows.slice(1).forEach(r=>{
+    if(!r||!r.length) return;
+    if(String(r[c['RecordType_Name']]).trim()!=='05.IS') return;
+    if(String(r[c['Phase__c']]).trim()!=='受注') return;
+    const m=String(r[c['CloseDate__c']]).trim().match(/^(\d{4})-(\d{2})/);
+    if(!m){noDate++;return;}
+    const amt=parseFloat(r[c['Amount__c']]);
+    addAllOrder(monthly,`${m[1]}-${m[2]}`,isFinite(amt)?Math.round(amt):0,0);
+  });
+  return {monthly,source:'Salesforce案件（05.IS）',skipped:noDate?`受注予定日が空の受注${noDate}件は月別に含めていません`:''};
+}
+
 // ── 一括取込実行 ──
 async function doAutoImport(){
   const logDiv=document.getElementById('autoImportLog');
@@ -2299,6 +2400,27 @@ async function doAutoImport(){
         });
       });
       log.push(`✅ コンテンツ本数管理：${cnt}件取込（単価×本数で費用自動計算）`);importCount++;
+    }
+
+    // ④ 基盤データ（全社受注・参考値）
+    for(const org of ALL_ORDER_ORGS){
+      const inp=document.getElementById(`allOrdersFile_${org}`);
+      if(!inp||!inp.files[0]) continue;
+      const rows=parseCsvRows(await readFileAsArrayBuffer(inp.files[0]));
+      const r=org==='UN'?parseUnProgressCsv(rows):parseSfProjectCsv(rows);
+      ensureOrg(org);
+      // 古い取込値の混入を防ぐため、この事業の全社受注を一旦クリアしてから入れ直す
+      Object.values(appData.actuals[org]).forEach(od=>ALL_ORDER_FIELDS.forEach(f=>od[f]=0));
+      let cnt=0,amt=0,gross=0;
+      Object.entries(r.monthly).forEach(([ym,v])=>{
+        const d=ensureYM(org,ym);
+        d.all_jucyu=v.count;d.all_jucyu_amount=v.amount;d.all_gross=v.gross;
+        cnt+=v.count;amt+=v.amount;gross+=v.gross;
+      });
+      if(!appData.allOrdersMeta) appData.allOrdersMeta={};
+      const now=new Date();
+      appData.allOrdersMeta[org]={source:r.source,importedAt:`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`};
+      log.push(`✅ ${org}全社受注：${cnt}件・${YM(amt)}${org==='UN'?'・粗利'+YM(gross):''}（${r.source}）${r.skipped?'　※'+r.skipped:''}`);importCount++;
     }
 
     if(!importCount){alert('ファイルが1つも選択されていません');return;}
@@ -2479,6 +2601,22 @@ function renderTrendTable(){
   const effRow=(label,fn,fmt)=>`<tr><td></td><td>${label}</td>${series.map(d=>{const v=fn(d);return `<td style="text-align:right">${v===null?'—':fmt(v)}</td>`;}).join('')}${fyAgg.map(a=>{const v=fn(a);return `<td style="text-align:right;background:#eef2f7;font-weight:700;border-left:2px solid #cbd5e1">${v===null?'—':fmt(v)}</td>`;}).join('')}</tr>`;
   tb+=effRow('受注CPA（円）',calcCPAJucyu,v=>YFull(v));
   tb+=effRow('受注額マーケ費比率（％）',calcMktgCostRatio,v=>N(v,1)+'%');
+
+  // ─── 全社受注（参考）: UN・ISのみ ───
+  if(hasAllOrders(currentOrg)){
+    const note=currentOrg==='UN'
+      ?'UN営業進捗表で新たに受注と確認できた月に計上（2025年11月以降。2026年1・2月は進捗表が無く3月にまとめて計上）。金額は売上見込'
+      :'Salesforce案件（05.IS）のステージ「受注」を受注予定日の月に計上。受注予定日が空の案件は含まない';
+    tb+=sHdr(`🏢 全社受注（参考・マーケ由来以外も含む）　<span style="font-weight:400;color:var(--muted)">${note}｜${allOrdersSrcText(currentOrg)}</span>`);
+    tb+=numRow('全社受注件数','all_jucyu');
+    tb+=millionRow('全社受注額（百万円）','all_jucyu_amount');
+    tb+=effRow('マーケ由来比率・件数（％）',calcMktgShareCount,v=>N(v,1)+'%');
+    tb+=effRow('マーケ由来比率・金額（％）',calcMktgShareAmount,v=>N(v,1)+'%');
+    if(currentOrg==='UN'){
+      tb+=millionRow('全社受注の粗利（百万円）','all_gross');
+      tb+=effRow('全社受注の粗利率（％）',calcAllGrossRate,v=>N(v,1)+'%');
+    }
+  }
 
   // ─── コンテンツマーケ実績 ───
   tb+=sHdr('📣 コンテンツマーケ実績');
