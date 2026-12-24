@@ -363,6 +363,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <div class="rpt-row"><div class="rpt-lbl">GA4データ（JSON）<span class="rpt-muted">Apps Scriptが作るファイル</span></div>
         <div><div class="rpt-inline"><label class="btn btn-primary">📥 JSONを選択<input type="file" accept=".json,application/json" style="display:none" onchange="rptLoadGa4(this)"></label></div>
           <div id="rptGa4Info" class="rpt-muted" style="margin-top:6px"></div></div></div>
+      <div class="rpt-row"><div class="rpt-lbl">実績ファイル<span class="rpt-muted">SAL・SQL・受注の社名用</span></div>
+        <div><div class="rpt-inline"><label class="btn btn-primary">📥 実績ファイルを選択<input type="file" accept=".xlsm,.xlsx" multiple style="display:none" onchange="rptLoadJisseki(this)"></label><span class="rpt-muted">複数まとめて選べます</span></div>
+          <div id="rptJissekiInfo" class="rpt-muted" style="margin-top:6px"></div></div></div>
       <div id="rptAnalysis"></div>
     </div>
 
@@ -1873,7 +1876,8 @@ function xlDateToYM(v){
   return null;
 }
 
-function parseJissekiWb(wb,org){
+// detail（配列）を渡すと、SAL・SQL・受注として数えた行の社名を追記する（月次レポート出力用。保存データには入れない）
+function parseJissekiWb(wb,org,detail){
   const sheetNames={
     UN:'流入チャネル別顧客一覧_7月以降完全ユニークではない',
     SCH:'流入チャネル別顧客一覧_ユニーク',
@@ -1981,6 +1985,7 @@ function parseJissekiWb(wb,org){
   body.forEach(row=>{
     if(!row) return;
     const ek=entityKey(row);
+    const note=(stage,ym)=>{if(detail)detail.push({stage,ym,company:compCol>=0&&row[compCol]!=null?String(row[compCol]).trim():''});};
 
     // ── このリードのMQL(CVフラグ有＆C列日付)。SAL/SQLの「今年度MQLからの引き上がり」判定に使用 ──
     const cvFlag=row[cvFlagCol];
@@ -2003,12 +2008,12 @@ function parseJissekiWb(wb,org){
 
     // ── SAL : R列(col17)の日付の月で集計。ただし同一会計年度にMQL獲得したリードの引き上がりのみ ──
     const salYM=getDateYM(row[salCol]);
-    if(salYM && mqlYM && fyOfYM(salYM)===mqlFY && firstTime('sal',salYM,ek)){ens(salYM);monthly[salYM].sal++;}
+    if(salYM && mqlYM && fyOfYM(salYM)===mqlFY && firstTime('sal',salYM,ek)){ens(salYM);monthly[salYM].sal++;note('sal',salYM);}
 
     // ── SQL : S列(col18)の月で集計（ISはS/T列）。同一会計年度MQLからの引き上がりのみ ──
     let sqlYM=getDateYM(row[sqlCol]);
     if(!sqlYM&&org==='IS') sqlYM=getDateYM(row[isSqlAltCol]);
-    if(sqlYM && mqlYM && fyOfYM(sqlYM)===mqlFY && firstTime('sql',sqlYM,ek)){ens(sqlYM);monthly[sqlYM].sql++;}
+    if(sqlYM && mqlYM && fyOfYM(sqlYM)===mqlFY && firstTime('sql',sqlYM,ek)){ens(sqlYM);monthly[sqlYM].sql++;note('sql',sqlYM);}
 
     // ── 提案（コンペした）: 提案列の月で集計。受注と同じく全期間のMQL/SAL/SQLからの引き上がりを計上（年度制限なし） ──
     if(teianCol>=0){
@@ -2019,7 +2024,7 @@ function parseJissekiWb(wb,org){
     // ── 受注 : 受注列(IS=col20 / 他=col19)の月で集計。受注は全期間のMQL/SALからの引き上がりを計上（年度制限なし） ──
     const jucyuYM=getDateYM(row[jucyuCol]);
     if(jucyuYM && firstTime('jucyu',jucyuYM,ek)){
-      ens(jucyuYM);monthly[jucyuYM].jucyu++;
+      ens(jucyuYM);monthly[jucyuYM].jucyu++;note('jucyu',jucyuYM);
       // 受注金額（初回受注額）: 受注として計上した同一レコードの金額を加算（列が無ければ0）
       //   受注金額列が空欄/数値化できない場合は備考の金額表記で補完
       let amt=jucyuAmtCol>=0?parseAmount(row[jucyuAmtCol]):0;
@@ -3830,7 +3835,7 @@ function rptTargets(an,org){
       mql:ac.shapes.find(sh=>sh.kind==='sp'&&(sh.texts[0]||'').trim()==='MQL'&&sh.texts.length>=2)};
   }
   const cv=mine.find(s=>s.kind==='cv');
-  if(cv)res.cv={slide:cv,pic:bigPic(cv),counts:cv.shapes.filter(sh=>sh.kind==='sp'&&sh.texts.length>=2&&rptCvLabelKey((sh.texts[0]||'').trim())&&/^[\s\d０-９,，]*$/.test(sh.texts[1]||''))};
+  if(cv)res.cv={slide:cv,pic:bigPic(cv),stage:cv.shapes.find(sh=>sh.kind==='sp'&&sh.texts.some(t=>/^\s*SAL\s*[：:]/.test(t))&&sh.texts.some(t=>/受注\s*[：:]/.test(t)))||null,counts:cv.shapes.filter(sh=>sh.kind==='sp'&&sh.texts.length>=2&&rptCvLabelKey((sh.texts[0]||'').trim())&&/^[\s\d０-９,，]*$/.test(sh.texts[1]||''))};
   const sp=RPT_SPOT_ENABLED?mine.find(s=>s.kind==='access_spot'):null; // スポット分析（P6）は2026-09-29以降不要
   if(sp){
     const pics=sp.shapes.filter(sh=>sh.kind==='pic'&&sh.y<an.sldCy).sort((a,b)=>b.cx*b.cy-a.cx*a.cy).slice(0,2).sort((a,b)=>a.y-b.y);
@@ -4034,6 +4039,27 @@ async function rptSetTableImage(pkg,slide,T,png,tag,sldCy,N,lbl){
   return {delta,factor:slide._shrink||1};
 }
 
+// ─── SAL・SQL・受注の件数と社名（CV推移ページの文字枠） ───
+// 「SAL：◯件」の段落から下を作り直す（上の見出し・基準日の行は残す）
+function rptWriteStage(sh,stage){
+  const tx=rxChild(sh.el,RPT_NS.p,'txBody');const ps=[...tx.children].filter(c=>c.localName==='p');
+  const i=ps.findIndex(p=>/^\s*SAL\s*[：:]/.test(rpParaText(p)));if(i<0)return false;
+  const rp0=ps[i].getElementsByTagNameNS(RPT_NS.a,'rPr')[0];const sz=(rp0&&rp0.getAttribute('sz'))||'1400';
+  const F='<a:latin typeface="メイリオ"/><a:ea typeface="メイリオ"/>';
+  const para=(t,head)=>`<a:p><a:r><a:rPr lang="ja-JP" altLang="en-US" sz="${sz}"${head?' b="1" u="sng"':''}>${F}</a:rPr><a:t>${rxEsc(t)}</a:t></a:r></a:p>`;
+  const xml=[];
+  for(const [key,lbl] of [['sal','SAL'],['sql','SQL'],['jucyu','受注']]){
+    xml.push(para(`${lbl}：${stage[key].length}件`,true));
+    stage[key].forEach(n=>xml.push(para('・'+n,false)));
+  }
+  ps.slice(i).forEach(p=>tx.removeChild(p));
+  xml.forEach(x=>tx.appendChild(rxFrag(sh.el.ownerDocument,x)));
+  // 行数が変わった分、枠の高さを合わせる（自動調整の枠のみ）
+  const bp=rxChild(tx,RPT_NS.a,'bodyPr');
+  if(bp&&rxChild(bp,RPT_NS.a,'spAutoFit')&&sh.ext&&ps.length){const ncy=Math.round(sh.cy*(i+xml.length)/ps.length);sh.ext.setAttribute('cy',String(ncy));sh.cy=ncy;}
+  return true;
+}
+
 // ─── 反映状況（docProps/custom.xml） ───
 async function rptStatusRead(pkg){
   const d=await pkg.xml('docProps/custom.xml');if(!d)return {};
@@ -4086,7 +4112,7 @@ function rptReplaceCommon(s,ym,hikiageByOrg,reflect){
 }
 
 // ─── 計画の適用（本体） ───
-// plan={ym,orgs,perOrg:{UN:{kpi,cv,sesscv,rateMql,rateSql,mqlMonth,session,cvCounts,lookerTop,spotCur,colImg,caseImg,hikiage}}}
+// plan={ym,orgs,perOrg:{UN:{kpi,cv,sesscv,rateMql,rateSql,mqlMonth,session,cvCounts,lookerTop,spotCur,colImg,caseImg,hikiage,stage}}}
 async function rptApply(pkg,plan){
   const log=[];const L=(org,msg,lvl)=>log.push({org:org||'共通',msg,lvl:lvl||'ok'});
   let an=await rptAnalyze(pkg);await rptLoadLinks(pkg,an);
@@ -4183,6 +4209,12 @@ async function rptApply(pkg,plan){
         T.cv.counts.forEach(sh=>{const k=rptCvLabelKey(sh.texts[0].trim());if(k&&d.cvCounts[k]!=null){rpSetParaText(sh.paras[1],String(d.cvCounts[k]));done.push(sh.texts[0].trim()+' '+d.cvCounts[k]);}});
         if(done.length){pkg.touch(T.cv.slide.path);L(org,'月間CV件数：'+done.join('／'));}
       }
+      if(d.stage){
+        if(T.cv.stage){
+          rptWriteStage(T.cv.stage,d.stage);pkg.touch(T.cv.slide.path);
+          L(org,`SAL ${d.stage.sal.length}件／SQL ${d.stage.sql.length}件／受注 ${d.stage.jucyu.length}件と社名を更新しました（実績ファイルの現在の内容）`);
+        }else L(org,'SAL・SQL・受注を書く枠（「SAL：◯件」の文字枠）が見つかりませんでした','warn');
+      }else need(T.cv.slide,'SAL・SQL・受注の件数と社名');
       if(d.hikiage&&d.hikiage.trim()){
         if(mode==='reflect'){rxAll(T.cv.slide.doc.documentElement,RPT_NS.a,'p').forEach(p=>rpParaReplace(p,/(引き?[あ上]がり情報：)\s*\d{1,2}\/[\d●]{1,2}(まで)/,(m,a,b)=>a+d.hikiage.trim()+b));pkg.touch(T.cv.slide.path);}
         L(org,`引き上がり情報の基準日：${d.hikiage.trim()}`);
@@ -4218,7 +4250,7 @@ function rptNowStr(){const d=new Date(),z=n=>String(n).padStart(2,'0');return `$
 const RPT_LS_KEY='ocd_rpt_prefs_v1';
 const RPT_ORG_NAME={UN:'企業ユニフォーム',SCH:'スクール',MED:'メディカル',IS:'インサイトセールス'};
 const rptS={ym:null,orgs:[],handle:null,file:null,buf:null,lastModified:0,an:null,
-  auto:{},looker:{},inited:false,busy:false,lastDry:null};
+  auto:{},looker:{},jisseki:{},inited:false,busy:false,lastDry:null};
 
 function rptPrefs(){try{return JSON.parse(localStorage.getItem(RPT_LS_KEY)||'{}');}catch(e){return {};}}
 function rptSavePrefs(){try{localStorage.setItem(RPT_LS_KEY,JSON.stringify({orgs:rptS.orgs}));}catch(e){}}
@@ -4251,7 +4283,7 @@ function rptInit(){
 }
 function rptRenderYMNote(){const el=rptEl('rptYMNote');if(!el)return;const N=rptMonthNum(rptS.ym),K=N===12?1:N+1;
   el.innerHTML=`表紙：<b>${K}月度月次定例レポート</b>／中表紙：<b>${N}月</b>・<b>${N}月振り返り月次レポート</b>（初期値はツールを開いた月の前月）`;}
-function rptRenderAll(){rptRenderYMNote();rptRenderOrgChecks();rptRenderGa4Info();rptRenderAnalysis();rptRenderOrgPanels();rptRenderSaveArea();}
+function rptRenderAll(){rptRenderYMNote();rptRenderOrgChecks();rptRenderGa4Info();rptRenderJissekiInfo();rptRenderAnalysis();rptRenderOrgPanels();rptRenderSaveArea();}
 
 function rptRenderOrgChecks(){
   const ym=rptS.ym;
@@ -4354,7 +4386,8 @@ function rptOrgPanelHtml(o){
      <div class="rpt-pair2">${aimg('spotPrevImg',`上：${P}月（前月）`)}${aimg('spotImg',`下：${N}月（当月）`)}</div>`);
   h+=sec('D. 引き上がり情報の基準日','（CV推移ページ「引きあがり情報：◯/◯まで」）',
     `<div class="rpt-inline"><label class="rpt-field">基準日<input type="text" id="rptHk_${o}" value="${rptH(lk.hikiage||'')}" placeholder="例：${N}/19" oninput="rptLk('${o}').hikiage=this.value.trim()"></label>
-      <span class="rpt-muted">「※MQL：${N}/${rptLastDay(rptS.ym)}CVまで」は自動で入ります。</span></div>`);
+      <span class="rpt-muted">「※MQL：${N}/${rptLastDay(rptS.ym)}CVまで」は自動で入ります。</span></div>
+     <div id="rptStage_${o}">${rptStageHtml(o)}</div>`);
   h+=sec('E. コラム・実績事例の上位10位（表示回数順）：GA4データから自動','（貼り付けは不要。表が大きくなる分は、下の見出し・文章を下にずらし、入りきらない分は文字を縮小します）',
     `<div class="rpt-pair2">${T.column?aimg('colImg',`コラム 上位10位（${N}月）`):'<div class="warn">コラムのページが見つかりません</div>'}${T.case?aimg('caseImg',`実績事例 上位10位（${N}月）`):'<div class="warn">実績事例のページが見つかりません</div>'}</div>`);
   return h+'</div>';
@@ -4508,6 +4541,48 @@ function rptRenderPaste(o,k){
   el.classList.toggle('filled',!!im);
 }
 
+// ─── 実績ファイル（SAL・SQL・受注の社名。画面を開いている間だけ保持し、保存データには入れない） ───
+function rptJissekiOrg(name){const m=String(name).match(/(?:^|[｜|_\s])(UN|SCH|MED|IS)(?:[｜|_\s.]|$)/);return m?m[1]:null;}
+async function rptLoadJisseki(inp){
+  const files=[...inp.files];inp.value='';if(!files.length)return;
+  rptBusy(true,'実績ファイルを読み込んでいます…');
+  try{
+    const ng=[];
+    for(const f of files){
+      const org=rptJissekiOrg(f.name);
+      if(!org){ng.push(f.name);continue;}
+      const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});
+      const detail=[];parseJissekiWb(wb,org,detail);
+      rptS.jisseki[org]={name:f.name,detail,modified:f.lastModified};
+    }
+    rptRenderJissekiInfo();rptRenderOrgPanels();
+    if(ng.length)rptErr('事業部を判別できないファイルがありました（ファイル名に「｜UN｜」「｜SCH｜」「｜MED｜」「｜IS｜」が必要です）：'+ng.join('、'));
+  }catch(e){rptErr('実績ファイルを読み込めませんでした：'+e.message);}
+  finally{rptBusy(false);}
+}
+function rptRenderJissekiInfo(){
+  const el=rptEl('rptJissekiInfo');if(!el)return;
+  const got=RPT_ORGS.filter(o=>rptS.jisseki[o]);
+  el.innerHTML=got.length?got.map(o=>`<b>${o}</b> ${rptH(rptS.jisseki[o].name)} <span class="rpt-muted">（更新：${new Date(rptS.jisseki[o].modified).toLocaleString('ja-JP')}）</span>`).join('<br>')+'<div class="rpt-muted" style="margin-top:4px">社名はこの画面を開いている間だけ使い、保存データには入りません。</div>'
+    :'未選択（社内ドキュメントの「マーケティング本部｜UN｜実績.xlsm」などを選ぶと、CV推移ページのSAL・SQL・受注の件数と社名を自動で入れます。選ばない場合は前月のままです）';
+}
+// 対象月のSAL・SQL・受注（社名の一覧）。実績ファイルの引き上がり日は月単位の記入が多いため、日付では絞らない
+function rptStage(org,ym){
+  const j=rptS.jisseki[org];if(!j)return null;
+  const out={sal:[],sql:[],jucyu:[]};
+  j.detail.forEach(r=>{if(r.ym===ym&&out[r.stage])out[r.stage].push(r.company||'（社名の記入なし）');});
+  return out;
+}
+function rptStageHtml(o){
+  const N=rptMonthNum(rptS.ym);const st=rptStage(o,rptS.ym);
+  if(!st)return `<div class="rpt-note">実績ファイルが未選択のため、SAL・SQL・受注の件数と社名は前月のままになります（「① 基本設定」で${o}の実績ファイルを選んでください）。</div>`;
+  const d=getRawData(o,rptS.ym);const dash={sal:d.sal||0,sql:d.sql||0,jucyu:d.jucyu||0};
+  const line=(k,l)=>`<b>${l}：${st[k].length}件</b>${st[k].length?'　'+st[k].map(rptH).join('、'):''}`;
+  const diff=['sal','sql','jucyu'].some(k=>st[k].length!==dash[k]);
+  return `<div class="rpt-kv">${N}月の引き上がり（選んだ実績ファイルの現在の内容。基準日では絞り込みません）<br>${line('sal','SAL')}<br>${line('sql','SQL')}<br>${line('jucyu','受注')}</div>`+
+    (diff?`<div class="rpt-note">ダッシュボードの${N}月実績（SAL ${dash.sal}／SQL ${dash.sql}／受注 ${dash.jucyu}）と件数が違います。ダッシュボードに取り込んだ後で、実績ファイルが更新された可能性があります。</div>`:'');
+}
+
 // ─── GA4データ（Apps Scriptが作るJSON） ───
 const RPT_SITE={UN:'uniform.onward-cd.co.jp',SCH:'school.onward-cd.co.jp',MED:'medical.onward-cd.co.jp',IS:'solution.onward-cd.co.jp'};
 function rptGa4Site(org){return rptS.ga4&&rptS.ga4.ga4?rptS.ga4.ga4[RPT_SITE[org]]:null;}
@@ -4632,7 +4707,7 @@ async function rptBuildPlan(){
       lookerTop:lk.top||a.chImg||null,lookerTopSrc:lk.top?'貼り付け画像':'GA4から自動作成',
       sesscv:lk.bottom||a.sesscv,sesscvSrc:lk.bottom?'貼り付け画像':'ダッシュボード「セッション・CV推移」',
       spotPrev:a.spotPrevImg||null,spotCur:a.spotImg||null,spotSrc:'GA4から自動作成',
-      colImg:a.colImg||null,caseImg:a.caseImg||null,hikiage:lk.hikiage||''};
+      colImg:a.colImg||null,caseImg:a.caseImg||null,hikiage:lk.hikiage||'',stage:rptStage(o,rptS.ym)};
   }
   return plan;
 }
